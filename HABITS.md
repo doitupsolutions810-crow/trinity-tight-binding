@@ -1,27 +1,38 @@
-# Operational habits (tight binding)
+# Operational habits (locked by default)
 
-These are policy, not new modules. Defaults are **on**.
+Core refusal rules are **on** and **locked**. `POST /configure` cannot turn them off unless the process was started with `HABITS_UNLOCK=1`.
 
-| Habit | Default | Effect |
+| Habit | Default | Locked |
 |-------|---------|--------|
-| `requireDryRunBeforeTick` | true | `POST /tick` needs a fresh (`<=60s`) dry-run with `wouldAllow=true` |
-| `requireSpendCheck` | true | Tick calls treasury `/api/treasury/spend-check` (or MOCK pass) |
-| `requirePromoteGate` | true | Promote calls institution `/api/institution/promote-gate` when a title/claim is provided |
+| `requireDryRunBeforeTick` | true | yes |
+| `requireSpendCheck` | true | yes |
+| `requirePromoteGate` | true | yes |
 
-## Flow
+## Meaning
+
+**Tick without a fresh successful dry-run stays impossible** under normal operation.
 
 ```bash
-# 1) Inspect
+# Always required first (within 60s, wouldAllow=true)
 curl -X POST localhost:4211/api/organism/dry-run
-curl localhost:4211/api/organism/habits
 
-# 2) Commit only if habits + gates clear
+curl localhost:4211/api/organism/habits
+# habitsLocked: true
+
 curl -X POST localhost:4211/api/organism/tick
 
-# 3) Optional: relax a habit
+# This is rejected while locked:
 curl -X POST localhost:4211/api/organism/configure \
   -H 'content-type: application/json' \
   -d '{"requireDryRunBeforeTick":false}'
+# -> rejected: ["requireDryRunBeforeTick"]
 ```
 
-Fail closed. Habits block before gates when dry-run is stale or spend-check fails.
+## Deliberate unlock only
+
+```bash
+HABITS_UNLOCK=1 MOCK=1 npm run dev
+# now /configure may disable habits — you chose that consciously
+```
+
+Institutional constraint: casual bypass is not available. Unlock is an environment-level decision, not a chat-time toggle.

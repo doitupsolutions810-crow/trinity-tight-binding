@@ -1,12 +1,14 @@
 # Trinity Tight Binding
 
-One organism. Five gates. **Three operational habits.** Fail closed.
+One organism. Five gates. Three **locked** operational habits. Fail closed.
 
-## Habits (default on)
+## Locked habits (default)
 
-1. **Dry-run before tick** — must `POST /api/organism/dry-run` (fresh, wouldAllow) before tick
-2. **Spend-check** — treasury envelope must clear
-3. **Promote-gate** — institution quality gate on claim title when promoting
+Unless `HABITS_UNLOCK=1`:
+
+1. **Dry-run before tick** — cannot disable; tick needs fresh wouldAllow dry-run
+2. **Spend-check** — cannot disable via API
+3. **Promote-gate** — cannot disable via API
 
 See [HABITS.md](./HABITS.md).
 
@@ -14,8 +16,6 @@ See [HABITS.md](./HABITS.md).
 
 ```bash
 cd backend && npm install && MOCK=1 npm run dev
-# :4211
-
 curl -X POST localhost:4211/api/organism/dry-run
 curl -X POST localhost:4211/api/organism/tick
 curl localhost:4211/api/organism/habits
@@ -23,4 +23,4 @@ curl localhost:4211/api/organism/habits
 
 ## Gates
 
-Treasury runway · Portfolio multiplier · Federation refutation · Attestation seal · Marketplace sealed-only
+Treasury · Portfolio · Federation · Attestation · Marketplace
