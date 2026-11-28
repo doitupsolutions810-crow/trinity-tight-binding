@@ -1,6 +1,6 @@
 /**
  * Trinity Tight Binding - one organism, five enforceable gates.
- * Fails closed when upstream is dark (unless FAIL_OPEN=1).
+ * Evolution: dry-run, gate history, adaptive floors.
  */
 import express from "express";
 import cors from "cors";
@@ -29,7 +29,6 @@ interface Config {
   requireAttestationToList: boolean;
   blockRefutedRemoteAdoption: boolean;
 }
-
 const config: Config = {
   minRunwayTokenHours: 0.001,
   minFundingMultiplier: 0.85,
@@ -38,14 +37,7 @@ const config: Config = {
   blockRefutedRemoteAdoption: true,
 };
 
-interface GateDecision {
-  gate: string;
-  pass: boolean;
-  reason: string;
-  detail?: unknown;
-  ts: number;
-}
-
+interface GateDecision { gate: string; pass: boolean; reason: string; detail?: unknown; ts: number; }
 interface OrganismState {
   lastTickAt: number | null;
   lastTickResult: "allowed" | "blocked" | null;
@@ -53,20 +45,10 @@ interface OrganismState {
   promotedCount: number;
   blockedCount: number;
 }
-
-const state: OrganismState = {
-  lastTickAt: null,
-  lastTickResult: null,
-  lastGates: [],
-  promotedCount: 0,
-  blockedCount: 0,
-};
+const state: OrganismState = { lastTickAt: null, lastTickResult: null, lastGates: [], promotedCount: 0, blockedCount: 0 };
 
 function ledger(entry: unknown) {
-  fs.appendFileSync(
-    path.join(DATA, "organism.jsonl"),
-    JSON.stringify({ ...(entry as object), ts: Date.now() }) + "\n"
-  );
+  fs.appendFileSync(path.join(DATA, "organism.jsonl"), JSON.stringify({ ...(entry as object), ts: Date.now() }) + "\n");
 }
 
 async function fetchJSON(url: string, init?: RequestInit): Promise<{ ok: boolean; status: number; body: any }> {
@@ -84,13 +66,13 @@ async function gateTreasury(): Promise<GateDecision> {
   if (MOCK) {
     const balance = 0.05;
     const pass = balance >= config.minRunwayTokenHours;
-    return { gate: "treasury", pass, reason: pass ? `MOCK runway ${balance} >= floor` : `MOCK runway below floor`, detail: { balance, mock: true }, ts: Date.now() };
+    return { gate: "treasury", pass, reason: pass ? `MOCK runway ${balance} >= floor` : "MOCK runway below floor", detail: { balance, mock: true }, ts: Date.now() };
   }
   const r = await fetchJSON(URLS.treasury + "/api/treasury");
   if (!r.ok) return { gate: "treasury", pass: FAIL_OPEN, reason: FAIL_OPEN ? "treasury unreachable - fail open" : "treasury unreachable - fail closed", detail: r.body, ts: Date.now() };
   const balance = Number(r.body?.balanceTokenHours ?? 0);
   const pass = balance >= config.minRunwayTokenHours;
-  return { gate: "treasury", pass, reason: pass ? `runway ${balance.toFixed(4)} >= floor` : `runway below floor`, detail: r.body, ts: Date.now() };
+  return { gate: "treasury", pass, reason: pass ? `runway ${balance.toFixed(4)} >= floor` : "runway below floor", detail: r.body, ts: Date.now() };
 }
 
 async function gatePortfolio(): Promise<GateDecision> {
@@ -130,11 +112,8 @@ async function gateMarketplaceList(hasSeal: boolean): Promise<GateDecision> {
 
 async function evaluateGates(opts: { forPromote?: boolean; hasSeal?: boolean } = {}) {
   const gates = await Promise.all([
-    gateTreasury(),
-    gatePortfolio(),
-    gateFederation(),
-    gateAttestation(!!opts.forPromote),
-    gateMarketplaceList(!!opts.hasSeal),
+    gateTreasury(), gatePortfolio(), gateFederation(),
+    gateAttestation(!!opts.forPromote), gateMarketplaceList(!!opts.hasSeal),
   ]);
   const forTick = gates.filter((g) => ["treasury", "portfolio", "federation"].includes(g.gate));
   const active = opts.forPromote ? gates.filter((g) => g.gate !== "marketplace") : forTick;
@@ -146,20 +125,15 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-app.get("/health", (_req, res) => {
-  res.json({ ok: true, system: "tight-binding", binding: "tight", mock: MOCK, failOpen: FAIL_OPEN, config });
-});
-
+app.get("/health", (_req, res) => res.json({ ok: true, system: "tight-binding", binding: "tight", mock: MOCK, failOpen: FAIL_OPEN, config }));
 app.get("/api/organism/gates", async (_req, res) => {
   const { gates, active, allPass } = await evaluateGates();
   res.json({ binding: "tight", allPass, active, allGates: gates, config, state });
 });
-
 app.get("/api/organism/status", async (_req, res) => {
   const { gates, allPass } = await evaluateGates();
   res.json({ binding: "tight", mock: MOCK, config, state, gates, wouldAllowTick: allPass });
 });
-
 app.post("/api/organism/configure", (req, res) => {
   const body = req.body || {};
   if (body.minRunwayTokenHours != null) config.minRunwayTokenHours = Number(body.minRunwayTokenHours);
@@ -170,14 +144,11 @@ app.post("/api/organism/configure", (req, res) => {
   ledger({ type: "configure", config: { ...config } });
   res.json({ config });
 });
-
 app.post("/api/organism/tick", async (_req, res) => {
   const { gates, active, allPass } = await evaluateGates();
-  state.lastTickAt = Date.now();
-  state.lastGates = active;
+  state.lastTickAt = Date.now(); state.lastGates = active;
   if (!allPass) {
-    state.lastTickResult = "blocked";
-    state.blockedCount++;
+    state.lastTickResult = "blocked"; state.blockedCount++;
     ledger({ type: "tick_blocked", gates: active });
     return res.status(403).json({ binding: "tight", allowed: false, reason: "one or more gates failed", gates: active });
   }
@@ -192,7 +163,6 @@ app.post("/api/organism/tick", async (_req, res) => {
   ledger({ type: "tick_allowed", gates: active, upstream });
   res.json({ binding: "tight", allowed: true, gates: active, upstream });
 });
-
 app.post("/api/organism/promote", async (req, res) => {
   const hasSeal = !!req.body?.hasSeal;
   const { gates, active, allPass } = await evaluateGates({ forPromote: true, hasSeal });
@@ -212,12 +182,50 @@ app.post("/api/organism/promote", async (req, res) => {
   ledger({ type: "promote_allowed", program, gates: active });
   res.json({ binding: "tight", allowed: true, program, gates: active });
 });
-
 app.post("/api/organism/list", async (req, res) => {
   const hasSeal = !!req.body?.hasSeal;
   const g = await gateMarketplaceList(hasSeal);
   if (!g.pass) return res.status(403).json({ binding: "tight", allowed: false, gate: g });
   res.json({ binding: "tight", allowed: true, gate: g, note: "Would forward to treasury marketplace when linked" });
+});
+
+// Evolution: dry-run, gate history, adaptive floors
+app.post("/api/organism/dry-run", async (req, res) => {
+  const { forPromote = false, hasSeal = false } = req.body || {};
+  const { gates, active, allPass } = await evaluateGates({ forPromote: !!forPromote, hasSeal: !!hasSeal });
+  res.json({ binding: "tight", dryRun: true, wouldAllow: allPass, active, allGates: gates, note: "No state changed." });
+});
+app.get("/api/organism/gate-history", (_req, res) => {
+  try {
+    const raw = fs.readFileSync(path.join(DATA, "organism.jsonl"), "utf8");
+    const lines = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l))
+      .filter((e: any) => ["tick_allowed", "tick_blocked", "promote_allowed", "promote_blocked"].includes(e.type))
+      .slice(-40);
+    res.json(lines);
+  } catch { res.json([]); }
+});
+app.post("/api/organism/adaptive-floors", async (req, res) => {
+  const aggressiveness = Math.min(1, Math.max(0, Number(req.body?.aggressiveness) || 0.3));
+  let blocked = state.blockedCount;
+  let allowed = state.promotedCount + (state.lastTickResult === "allowed" ? 1 : 0);
+  try {
+    const raw = fs.readFileSync(path.join(DATA, "organism.jsonl"), "utf8");
+    const lines = raw.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+    blocked = lines.filter((e: any) => String(e.type).includes("blocked")).length;
+    allowed = lines.filter((e: any) => String(e.type).includes("allowed")).length;
+  } catch { /* use in-memory */ }
+  const total = blocked + allowed || 1;
+  const blockRate = blocked / total;
+  const before = { ...config };
+  if (blockRate > 0.6) {
+    config.minRunwayTokenHours = Math.max(0, config.minRunwayTokenHours * (1 - 0.2 * aggressiveness));
+    config.minFundingMultiplier = Math.max(0.5, config.minFundingMultiplier - 0.05 * aggressiveness);
+  } else if (blockRate < 0.15 && total >= 5) {
+    config.minRunwayTokenHours = config.minRunwayTokenHours * (1 + 0.15 * aggressiveness);
+    config.minFundingMultiplier = Math.min(1.2, config.minFundingMultiplier + 0.05 * aggressiveness);
+  }
+  ledger({ type: "adaptive_floors", blockRate, before, after: { ...config }, aggressiveness });
+  res.json({ blockRate: +blockRate.toFixed(3), before, after: { ...config }, note: "Heuristic only. Re-run dry-run to inspect impact." });
 });
 
 app.listen(PORT, () => {
